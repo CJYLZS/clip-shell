@@ -1,67 +1,64 @@
-import { execFile } from 'node:child_process';
+// Pure SSH-backed Win32 action facade (Option C).
+// Every action is forwarded over an SSH tunnel to the daemon running in
+// Session 1 on Machine A. There is no local execution path: without a
+// valid SSH target these calls fail with SSH_REQUIRED instead of ever
+// touching the local desktop.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  callRemoteDaemon,
+  cancelRemoteDaemonBridge,
+  compileLocalDaemonExe,
+  getLocalDaemonHash,
+  getRemoteDaemonStatus,
+  normalizeSshConfig,
+  restartRemoteDaemon,
+  setupRemoteDaemon,
+  startRemoteDaemon,
+  stopRemoteDaemon,
+} from './ssh-bridge.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PS_SCRIPT = path.join(__dirname, 'win32.ps1');
+export {
+  cancelRemoteDaemonBridge,
+  compileLocalDaemonExe,
+  getLocalDaemonHash,
+  normalizeSshConfig,
+  setupRemoteDaemon,
+};
 
-function invokeWin32(request, { timeoutMs = 60000 } = {}) {
-  const id = crypto.randomBytes(6).toString('hex');
-  const reqFile = path.join(os.tmpdir(), `cs-req-${id}.json`);
-  const resFile = path.join(os.tmpdir(), `cs-res-${id}.json`);
-  fs.writeFileSync(reqFile, JSON.stringify(request), 'utf8');
+// Short alias used by runner/bin: ask the remote daemon to abandon a stuck
+// exec-bridge clipboard wait (POST /cancel over the existing tunnel).
+export async function cancelRemoteBridge({ sshConfig } = {}, opts = {}) {
+  return cancelRemoteDaemonBridge(sshConfig, opts);
+}
+export { getRemoteDaemonStatus as getDaemonStatus };
+export { restartRemoteDaemon as restartDaemon };
+export { startRemoteDaemon as startDaemon };
+export { stopRemoteDaemon as stopDaemon };
 
-  return new Promise((resolve, reject) => {
-    const args = [
-      '-STA',
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      PS_SCRIPT,
-      '-ReqFile',
-      reqFile,
-      '-ResFile',
-      resFile,
-    ];
-    execFile(
-      'powershell.exe',
-      args,
-      { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-      (err, stdout, stderr) => {
-        try {
-          if (fs.existsSync(resFile)) {
-            const raw = fs.readFileSync(resFile, 'utf8');
-            const parsed = JSON.parse(raw);
-            return resolve(parsed);
-          }
-          if (err) {
-            return reject(new Error(`win32.ps1 failed: ${stderr || stdout || err.message}`));
-          }
-          return reject(new Error(`win32.ps1 produced no response file. stdout=${stdout} stderr=${stderr}`));
-        } catch (parseErr) {
-          return reject(new Error(`Failed to parse win32 response: ${parseErr.message}`));
-        } finally {
-          for (const f of [reqFile, resFile]) {
-            try { if (fs.existsSync(f)) fs.unlinkSync(f); } catch { /* ignore */ }
-          }
-        }
-      },
-    );
-  });
+function win32Error(res, fallbackMessage) {
+  const e = new Error((res && res.error) || fallbackMessage);
+  e.code = (res && res.code) || 'WIN32_ERROR';
+  return e;
 }
 
-export async function listWindows({ filter } = {}) {
-  const res = await invokeWin32({ action: 'list-windows' });
-  if (!res.ok) {
-    const e = new Error(res.error || 'Failed to list windows');
-    e.code = res.code || 'WIN32_ERROR';
-    throw e;
+function atomicWriteBytes(absPath, bytes) {
+  const dir = path.dirname(absPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(absPath)}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+  try {
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, absPath);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
   }
+}
+
+export async function listWindows({ sshConfig, filter } = {}) {
+  const res = await callRemoteDaemon(sshConfig, { action: 'list-windows' });
+  if (!res.ok) throw win32Error(res, 'Failed to list windows');
   let wins = Array.isArray(res.windows) ? res.windows : (res.windows ? [res.windows] : []);
   if (filter) {
     const q = String(filter).toLowerCase();
@@ -72,8 +69,8 @@ export async function listWindows({ filter } = {}) {
   return wins;
 }
 
-export async function resolveWindow({ hwnd, window } = {}) {
-  const wins = await listWindows();
+export async function resolveWindow({ sshConfig, hwnd, window } = {}) {
+  const wins = await listWindows({ sshConfig });
   if (hwnd !== undefined && hwnd !== null && String(hwnd).trim() !== '') {
     const target = Number(hwnd);
     if (!Number.isFinite(target)) {
@@ -130,63 +127,58 @@ export async function resolveWindow({ hwnd, window } = {}) {
   return matches[0];
 }
 
-export async function getClipboard() {
-  const res = await invokeWin32({ action: 'clipboard-get' });
-  if (!res.ok) {
-    const e = new Error(res.error || 'Failed to read clipboard');
-    e.code = res.code || 'WIN32_ERROR';
-    throw e;
-  }
+export async function getClipboard({ sshConfig } = {}) {
+  const res = await callRemoteDaemon(sshConfig, { action: 'clipboard-get' });
+  if (!res.ok) throw win32Error(res, 'Failed to read clipboard');
   return String(res.text ?? '');
 }
 
-export async function setClipboard(text) {
-  const res = await invokeWin32({ action: 'clipboard-set', text: String(text ?? '') });
-  if (!res.ok) {
-    const e = new Error(res.error || 'Failed to write clipboard');
-    e.code = res.code || 'WIN32_ERROR';
-    throw e;
-  }
+export async function setClipboard(text, { sshConfig, excludeFromHistory = false } = {}) {
+  const res = await callRemoteDaemon(sshConfig, {
+    action: 'clipboard-set',
+    text: String(text ?? ''),
+    excludeFromHistory: Boolean(excludeFromHistory),
+  });
+  if (!res.ok) throw win32Error(res, 'Failed to write clipboard');
   return true;
 }
 
-export async function captureWindow({ hwnd, outPath, noFocus = false }) {
-  const res = await invokeWin32({
+export async function captureWindow({ sshConfig, hwnd, outPath, noFocus = false }) {
+  const res = await callRemoteDaemon(sshConfig, {
     action: 'capture',
     hwnd: Number(hwnd),
-    outPath: path.resolve(outPath),
     noFocus: Boolean(noFocus),
+    returnBase64: true,
   });
-  if (!res.ok) {
-    const e = new Error(res.error || 'Failed to capture window');
-    e.code = res.code || 'WIN32_ERROR';
+  if (!res.ok) throw win32Error(res, 'Failed to capture window');
+  if (!res.pngBase64) {
+    const e = new Error('Remote capture returned no pngBase64 data');
+    e.code = 'WIN32_ERROR';
     throw e;
   }
-  return { outPath: res.outPath };
+  const absPath = path.resolve(outPath);
+  atomicWriteBytes(absPath, Buffer.from(String(res.pngBase64), 'base64'));
+  return { outPath: absPath };
 }
 
-export async function sendKeys({ hwnd, keys, focusClick = null, delayMs = 80 }) {
-  const res = await invokeWin32({
+export async function sendKeys({ sshConfig, hwnd, keys, delayMs = 80 }) {
+  const res = await callRemoteDaemon(sshConfig, {
     action: 'send-keys',
     hwnd: Number(hwnd),
     keys: Array.isArray(keys) ? keys : [keys],
-    focusClick,
     delayMs: Number(delayMs),
   });
-  if (!res.ok) {
-    const e = new Error(res.error || 'Failed to send keys');
-    e.code = res.code || 'WIN32_ERROR';
-    throw e;
-  }
+  if (!res.ok) throw win32Error(res, 'Failed to send keys');
   return { sent: res.sent };
 }
 
 export async function execBridge({
+  sshConfig,
   hwnd,
   payloadText,
   pasteMode = 'shift-insert',
-  pasteDelayMs = 450,
-  focusClick = null,
+  pasteDelayMs = 350,
+  enterDelayMs = 50,
   pressEnter = true,
   waitMode = 'clipboard-marker',
   startMarker = '',
@@ -195,19 +187,20 @@ export async function execBridge({
   pollMs = 150,
   copyKeys = null,
   copyIntervalMs = 1200,
-  clipboardReadCmd = null,
   restoreClipboard = true,
   timeoutCapturePath = null,
+  signal = undefined,
 }) {
-  const psTimeout = Math.max(30000, Number(timeoutMs) + Number(pasteDelayMs) + 15000);
-  return invokeWin32(
+  const rpcTimeoutMs = Math.max(30000, Number(timeoutMs) + Number(pasteDelayMs) + Number(enterDelayMs) + 15000);
+  const res = await callRemoteDaemon(
+    sshConfig,
     {
       action: 'exec-bridge',
       hwnd: Number(hwnd),
       payloadText: String(payloadText ?? ''),
       pasteMode,
       pasteDelayMs: Number(pasteDelayMs),
-      focusClick,
+      enterDelayMs: Number(enterDelayMs),
       pressEnter: Boolean(pressEnter),
       waitMode,
       startMarker,
@@ -216,10 +209,18 @@ export async function execBridge({
       pollMs: Number(pollMs),
       copyKeys: copyKeys && copyKeys.length > 0 ? copyKeys : null,
       copyIntervalMs: Number(copyIntervalMs),
-      clipboardReadCmd: clipboardReadCmd ? String(clipboardReadCmd) : null,
       restoreClipboard: Boolean(restoreClipboard),
-      timeoutCapturePath: timeoutCapturePath ? path.resolve(timeoutCapturePath) : null,
+      returnTimeoutCaptureBase64: Boolean(timeoutCapturePath),
     },
-    { timeoutMs: psTimeout },
+    { timeoutMs: rpcTimeoutMs, signal },
   );
+  if (timeoutCapturePath && res && res.timedOut && res.screenshotBase64) {
+    const absPath = path.resolve(timeoutCapturePath);
+    atomicWriteBytes(absPath, Buffer.from(String(res.screenshotBase64), 'base64'));
+    res.screenshotPath = absPath;
+  }
+  if (res && typeof res === 'object') {
+    delete res.screenshotBase64;
+  }
+  return res;
 }

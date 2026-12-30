@@ -4,6 +4,19 @@ export function generateRunId() {
   return crypto.randomBytes(4).toString('hex');
 }
 
+export function posixQuote(str) {
+  const s = String(str ?? '');
+  return "'" + s.replace(/'/g, `'"'"'`) + "'";
+}
+
+export function buildCwdPrefix(cwd) {
+  if (!cwd || String(cwd).trim() === '') return '';
+  const c = String(cwd);
+  if (c === '~') return 'cd "$HOME" || exit 1\n';
+  if (c.startsWith('~/')) return 'cd "$HOME/"' + posixQuote(c.slice(2)) + ' || exit 1\n';
+  return `cd -- ${posixQuote(c)} || exit 1\n`;
+}
+
 const DANGER_PATTERNS = [
   { re: /\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+-[a-zA-Z]*[fF]|-[a-zA-Z]*[fF][a-zA-Z]*\s+-[a-zA-Z]*[rR]|-[a-zA-Z]*(?:[rR][a-zA-Z]*[fF]|[fF][a-zA-Z]*[rR])[a-zA-Z]*)\b/, reason: 'recursive force delete (rm -rf)' },
   { re: /\brm\s+--recursive\b/, reason: 'recursive delete (rm --recursive)' },
@@ -50,7 +63,10 @@ export function normalizeShell(shell) {
  * start marker `===CS_RES:<runId>:` so clipboard polling cannot false-match
  * the pasted command itself.
  */
-export function buildWrappedCommand({ command, runId, shell = 'linux-osc52', maxBytes = 48000 }) {
+export function buildWrappedCommand({ command, runId, shell = 'linux-osc52', maxBytes = 48000, cwd = null, rawEol = false, allowNonLinux = false, truncate = 'middle' }) {
+  if (!['middle', 'tail', 'head'].includes(truncate)) {
+    throw new Error(`Invalid truncate mode: ${truncate} (expected middle | tail | head)`);
+  }
   const mode = normalizeShell(shell);
   const id = runId || generateRunId();
   const cmdStr = String(command ?? '');
@@ -58,49 +74,44 @@ export function buildWrappedCommand({ command, runId, shell = 'linux-osc52', max
   const headBytes = Math.max(128, Math.floor(limit * 0.4));
   const tailBytes = Math.max(128, limit - headBytes);
 
-  if (mode === 'linux-osc52') {
-    const normalized = cmdStr.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const cmdB64 = Buffer.from(normalized, 'utf8').toString('base64');
-    // Note: decode to temp script and execute in a subshell so heredocs, quotes,
-    // `set -euo pipefail`, and `exit N` never break or kill the interactive SSH shell.
-    // Construct markers via printf %s so literals never appear in pasted command text.
-    const wrapped = [
-      `__cs_id='${id}'`,
-      `__cs_s="/tmp/cs_\${__cs_id}.sh"`,
-      `__cs_f="/tmp/cs_\${__cs_id}.log"`,
-      `printf '%s' '${cmdB64}' | base64 -d >"$__cs_s"`,
-      `( . "$__cs_s" ) >"$__cs_f" 2>&1`,
-      `__cs_ec=$?`,
-      `rm -f "$__cs_s"`,
-      `__cs_sz=$(wc -c <"$__cs_f" | tr -d ' ')`,
-      `__cs_p=$({ printf '%s%s:%d===\\n' '===CS_RES:' "$__cs_id" "$__cs_ec"; if [ "\${__cs_sz:-0}" -gt ${limit} ]; then head -c ${headBytes} "$__cs_f"; printf '\\n... [TRUNCATED %d bytes; full log: %s] ...\\n' "$__cs_sz" "$__cs_f"; tail -c ${tailBytes} "$__cs_f"; else cat "$__cs_f"; rm -f "$__cs_f"; fi; printf '\\n%s%s===' '===CS_END:' "$__cs_id"; } | base64 | tr -d '\\r\\n')`,
-      `if [ -n "\${TMUX:-}" ]; then printf '\\033Ptmux;\\033\\033]52;c;%s\\007\\033\\\\' "$__cs_p"; else printf '\\033]52;c;%s\\007' "$__cs_p"; fi`,
-      `unset __cs_id __cs_s __cs_f __cs_ec __cs_sz __cs_p`,
-    ].join('; ');
-    return {
-      runId: id,
-      shell: mode,
-      wrapped,
-      startMarker: `===CS_RES:${id}:`,
-      endMarker: `===CS_END:${id}===`,
-    };
-  }
-
-  if (mode === 'linux-copy') {
-    const normalized = cmdStr.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const cmdB64 = Buffer.from(normalized, 'utf8').toString('base64');
-    const wrapped = [
-      `__cs_id='${id}'`,
-      `__cs_s="/tmp/cs_\${__cs_id}.sh"`,
-      `__cs_f="/tmp/cs_\${__cs_id}.log"`,
-      `printf '%s' '${cmdB64}' | base64 -d >"$__cs_s"`,
-      `( . "$__cs_s" ) >"$__cs_f" 2>&1`,
-      `__cs_ec=$?`,
-      `rm -f "$__cs_s"`,
-      `__cs_sz=$(wc -c <"$__cs_f" | tr -d ' ')`,
-      `{ printf '\\n%s%s:%d===\\n' '===CS_RES:' "$__cs_id" "$__cs_ec"; if [ "\${__cs_sz:-0}" -gt ${limit} ]; then head -c ${headBytes} "$__cs_f"; printf '\\n... [TRUNCATED %d bytes; full log: %s] ...\\n' "$__cs_sz" "$__cs_f"; tail -c ${tailBytes} "$__cs_f"; else cat "$__cs_f"; rm -f "$__cs_f"; fi; printf '\\n%s%s===\\n' '===CS_END:' "$__cs_id"; }`,
-      `unset __cs_id __cs_s __cs_f __cs_ec __cs_sz`,
-    ].join('; ');
+  if (mode === 'linux-osc52' || mode === 'linux-copy') {
+    const normalized = rawEol === true
+      ? cmdStr
+      : cmdStr.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const scriptBody = buildCwdPrefix(cwd) + normalized;
+    const cmdB64 = Buffer.from(scriptBody, 'utf8').toString('base64');
+    const idArg = /^[A-Za-z0-9_-]+$/.test(String(id)) ? String(id) : posixQuote(String(id));
+    const b64Arg = cmdB64 === '' ? `''` : cmdB64;
+    // Polyglot Shell Guard: POSIX shells run `:` (true) then the /proc check,
+    // while cmd.exe treats the leading `:` as a label and PowerShell fails to
+    // parse it, so an accidental paste into a Windows shell executes nothing.
+    // No single quotes inside the sh -c '...' body; runId/cmdB64 pass as $1/$2.
+    // Decode to a temp script and execute it in child bash/sh so heredocs,
+    // quotes, `set -euo pipefail`, and `exit N` never kill the interactive shell.
+    // Markers are built via printf %s so literals never appear in pasted text.
+    const guardPrefix = allowNonLinux === true
+      ? ''
+      : 'case "$(uname -s 2>/dev/null)" in Linux*) ;; *) exit 0 ;; esac; ';
+    let truncBody;
+    if (truncate === 'tail') {
+      truncBody = `printf "... [TRUNCATED %d bytes; showing tail %d bytes; full log: %s] ...\\n" "$__cs_sz" ${limit} "$__cs_f"; tail -c ${limit} "$__cs_f";`;
+    } else if (truncate === 'head') {
+      truncBody = `head -c ${limit} "$__cs_f"; printf "\\n... [TRUNCATED %d bytes; showing head %d bytes; full log: %s] ...\\n" "$__cs_sz" ${limit} "$__cs_f";`;
+    } else {
+      truncBody = `head -c ${headBytes} "$__cs_f"; printf "\\n... [TRUNCATED %d bytes; full log: %s] ...\\n" "$__cs_sz" "$__cs_f"; tail -c ${tailBytes} "$__cs_f";`;
+    }
+    const bodyFragment = `if [ "\${__cs_sz:-0}" -gt ${limit} ]; then ${truncBody} else cat "$__cs_f"; rm -f "$__cs_f"; fi;`;
+    const commonPrefix = `${guardPrefix}__cs_id="$1"; __cs_s="/tmp/cs_\${__cs_id}.sh"; __cs_f="/tmp/cs_\${__cs_id}.log"; printf "%s" "$2" | base64 -d >"$__cs_s"; if command -v bash >/dev/null 2>&1; then bash "$__cs_s"; else sh "$__cs_s"; fi >"$__cs_f" 2>&1; __cs_ec=$?; rm -f "$__cs_s"; __cs_sz=$(wc -c <"$__cs_f" | tr -d " "); `;
+    let inner;
+    if (mode === 'linux-osc52') {
+      inner = commonPrefix +
+        `__cs_p=$({ printf "%s%s:%d===\\n" "===CS_RES:" "$__cs_id" "$__cs_ec"; ${bodyFragment} printf "\\n%s%s===" "===CS_END:" "$__cs_id"; } | base64 | tr -d "\\r\\n"); ` +
+        `if [ -n "\${TMUX:-}" ]; then printf "\\033Ptmux;\\033\\033]52;c;%s\\007\\033\\\\" "$__cs_p"; else printf "\\033]52;c;%s\\007" "$__cs_p"; fi;`;
+    } else {
+      inner = commonPrefix +
+        `printf "\\n%s%s:%d===\\n" "===CS_RES:" "$__cs_id" "$__cs_ec"; ${bodyFragment} printf "\\n%s%s===\\n" "===CS_END:" "$__cs_id";`;
+    }
+    const wrapped = `: && [ -d /proc ] && sh -c '${inner}' _ ${idArg} ${b64Arg}`;
     return {
       runId: id,
       shell: mode,
@@ -132,6 +143,63 @@ export function buildWrappedCommand({ command, runId, shell = 'linux-osc52', max
     startMarker: `===CS_RES:${id}:`,
     endMarker: `===CS_END:${id}===`,
   };
+}
+
+// Paste-tail delay tuning for multi-hop nested RDP: a large payload is
+// still streaming into the remote terminal long after Shift+Insert, so a
+// fixed short enterDelayMs fires Enter into a half-pasted command and it
+// is swallowed (command sits unexecuted on the prompt). Short payloads
+// keep the configured base delay untouched (fast path); longer ones widen
+// linearly (~300ms per additional KB past 512 bytes), capped at 5000ms.
+export const ENTER_DELAY_THRESHOLD_BYTES = 1024;
+export const ENTER_DELAY_PER_KB_MS = 300;
+export const ENTER_DELAY_MAX_MS = 5000;
+
+export function computeEnterDelayMs(baseEnterDelayMs, payloadBytes) {
+  const baseRaw = Number(baseEnterDelayMs);
+  const base = Number.isFinite(baseRaw) && baseRaw >= 0 ? Math.floor(baseRaw) : 50;
+  const bytesRaw = Number(payloadBytes);
+  const bytes = Number.isFinite(bytesRaw) && bytesRaw > 0 ? Math.floor(bytesRaw) : 0;
+  if (bytes <= ENTER_DELAY_THRESHOLD_BYTES) return base;
+  const extra = Math.ceil((bytes - ENTER_DELAY_THRESHOLD_BYTES) / 1024) * ENTER_DELAY_PER_KB_MS;
+  return Math.min(ENTER_DELAY_MAX_MS, base + extra);
+}
+
+export const computeEffectiveEnterDelayMs = computeEnterDelayMs;
+export const dynamicEnterDelayMs = computeEnterDelayMs;
+
+export function formatOutput(text, { maxChars = 16000, truncate = 'middle' } = {}) {
+  const s = String(text ?? '');
+  const originalChars = s.length;
+  if (!['middle', 'tail', 'head'].includes(truncate)) {
+    throw new Error(`Invalid truncate mode: ${truncate} (expected middle | tail | head)`);
+  }
+  if (maxChars <= 0 || !Number.isFinite(maxChars) || originalChars <= maxChars) {
+    return { text: s, truncated: false, originalChars };
+  }
+  const limit = Math.floor(Number(maxChars));
+  if (limit <= 0) {
+    return { text: s, truncated: false, originalChars };
+  }
+  const omitted = originalChars - limit;
+  const banner = `\n... [TRUNCATED ${omitted} chars of ${originalChars}] ...\n`;
+  let out;
+  if (truncate === 'tail') {
+    out = banner + s.slice(originalChars - limit);
+  } else if (truncate === 'head') {
+    out = s.slice(0, limit) + banner;
+  } else {
+    const headLen = Math.floor(limit * 0.4);
+    const tailLen = limit - headLen;
+    out = s.slice(0, headLen) + banner + s.slice(originalChars - tailLen);
+  }
+  return { text: out, truncated: true, originalChars };
+}
+
+export function isLocalWindowsShellWindow(win) {
+  const name = String(win?.processName ?? '').toLowerCase();
+  const stripped = name.endsWith('.exe') ? name.slice(0, -4) : name;
+  return stripped === 'cmd' || stripped === 'powershell' || stripped === 'pwsh';
 }
 
 /**
