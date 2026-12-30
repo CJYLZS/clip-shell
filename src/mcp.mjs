@@ -11,13 +11,13 @@ import {
 
 const PROTOCOL_VERSION = '2024-11-05';
 const SERVER_INFO = {
-  name: 'remote-ops',
+  name: 'clip-shell',
   version: '0.1.0',
 };
 
 const TOOLS = [
   {
-    name: 'remote_ops_windows',
+    name: 'clip_shell_windows',
     description: 'List visible Windows top-level windows (HWND, PID, processName, bounds, title) to locate a RustDesk or RDP window.',
     inputSchema: {
       type: 'object',
@@ -27,7 +27,7 @@ const TOOLS = [
     },
   },
   {
-    name: 'remote_ops_probe',
+    name: 'clip_shell_probe',
     description: 'Test the bidirectional clipboard bridge against the target RustDesk/RDP terminal window and return host/user/shell info.',
     inputSchema: {
       type: 'object',
@@ -47,7 +47,7 @@ const TOOLS = [
     },
   },
   {
-    name: 'remote_ops_exec',
+    name: 'clip_shell_exec',
     description: 'Execute a command inside a nested RDP/RustDesk terminal using bidirectional clipboard markers (returns exact exit code and stdout/stderr). Blocks dangerous commands unless allowDangerous=true or pressEnter=false. On timeout, returns a window screenshot.',
     inputSchema: {
       type: 'object',
@@ -75,7 +75,7 @@ const TOOLS = [
     },
   },
   {
-    name: 'remote_ops_capture',
+    name: 'clip_shell_capture',
     description: 'Capture a PNG screenshot of the target RustDesk/RDP window (DPI-aware) and return it as an image content block.',
     inputSchema: {
       type: 'object',
@@ -89,7 +89,7 @@ const TOOLS = [
     },
   },
   {
-    name: 'remote_ops_keys',
+    name: 'clip_shell_keys',
     description: 'Send hardware-scancode key chords (e.g. "ctrl+c", "enter", "ctrl+c,enter") or Unicode text ("text:ls") to the target window after verifying focus.',
     inputSchema: {
       type: 'object',
@@ -111,7 +111,7 @@ const TOOLS = [
     },
   },
   {
-    name: 'remote_ops_clipboard',
+    name: 'clip_shell_clipboard',
     description: 'Read or write the local Windows clipboard (synced bidirectionally with RustDesk/RDP).',
     inputSchema: {
       type: 'object',
@@ -140,11 +140,11 @@ function imageContentIfExists(filePath) {
 
 async function handleToolCall(name, args = {}) {
   switch (name) {
-    case 'remote_ops_windows': {
+    case 'clip_shell_windows': {
       const wins = await listWindows({ filter: args.filter });
       return { content: [textContent({ ok: true, windows: wins })] };
     }
-    case 'remote_ops_probe': {
+    case 'clip_shell_probe': {
       const res = await probe(args);
       const content = [textContent(res)];
       if (res.screenshotPath) {
@@ -153,7 +153,7 @@ async function handleToolCall(name, args = {}) {
       }
       return { content, isError: !res.ok };
     }
-    case 'remote_ops_exec': {
+    case 'clip_shell_exec': {
       const res = await execCommand(args);
       const content = [textContent(res)];
       if (res.screenshotPath) {
@@ -162,18 +162,18 @@ async function handleToolCall(name, args = {}) {
       }
       return { content, isError: !res.ok };
     }
-    case 'remote_ops_capture': {
+    case 'clip_shell_capture': {
       const res = await capture(args);
       const content = [textContent(res)];
       const img = imageContentIfExists(res.outPath);
       if (img) content.push(img);
       return { content };
     }
-    case 'remote_ops_keys': {
+    case 'clip_shell_keys': {
       const res = await keys(args);
       return { content: [textContent(res)] };
     }
-    case 'remote_ops_clipboard': {
+    case 'clip_shell_clipboard': {
       if (args.action === 'get') {
         const res = await clipboardGet();
         return { content: [textContent(res)] };
@@ -265,7 +265,7 @@ export function startMcpStdio() {
       try {
         parsed = JSON.parse(line);
       } catch (err) {
-        process.stderr.write(`[remote-ops-mcp] invalid JSON: ${err.message}\n`);
+        process.stderr.write(`[clip-shell-mcp] invalid JSON: ${err.message}\n`);
         writeMsg({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         continue;
       }
@@ -274,7 +274,7 @@ export function startMcpStdio() {
           if (resp) writeMsg(resp);
         })
         .catch((err) => {
-          process.stderr.write(`[remote-ops-mcp] unhandled error: ${err.stack || err.message}\n`);
+          process.stderr.write(`[clip-shell-mcp] unhandled error: ${err.stack || err.message}\n`);
         });
     }
   });

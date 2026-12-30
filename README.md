@@ -1,4 +1,4 @@
-# remote-ops
+# clip-shell
 
 零依赖的 Windows 本地桥接工具（**CLI + Agent Skill + MCP Server**），专为 **RustDesk → 多层 RDP 嵌套终端**（剪贴板双向互通、无法直连 SSH）场景设计。
 
@@ -23,21 +23,21 @@ AI 通过本机 Windows 剪贴板向目标窗口粘贴单行 Base64 封装命令
 ### 1. 安装本地短命令（可选）
 
 ```powershell
-node .\bin\remote-ops.mjs install-shim
+node .\bin\clip-shell.mjs install-shim
 ```
 
-之后可直接在终端使用 `remote-ops` 和 `remote-ops-mcp`（位于 `%USERPROFILE%\.local\bin`）。
+之后可直接在终端使用 `clip-shell` 和 `clip-shell-mcp`（位于 `%USERPROFILE%\.local\bin`）。
 
 ### 2. 查找目标窗口
 
 ```powershell
-remote-ops windows --filter RustDesk
+clip-shell windows --filter RustDesk
 ```
 
 ### 3. 绑定 Profile
 
 ```powershell
-remote-ops profile set corp-rdp `
+clip-shell profile set corp-rdp `
   --window "<rustdesk-id>@<host> - Remote Desktop" `
   --shell linux-osc52 `
   --paste shift-insert `
@@ -52,55 +52,55 @@ remote-ops profile set corp-rdp `
 >
 > - 若 RustDesk 反向剪贴板偶发丢包，可通过 `--clipboard-read-cmd <cmd>` 配置回退读取命令（本地剪贴板未命中时每秒兜底直读远端 Session 1 剪贴板；单次跳过可用 `--no-clipboard-read-cmd`，清除可用 `--clear-clipboard-read-cmd`）。
 >
-> 示例（在跳板机已部署 `RemoteOps-RaiseRDP` 与 `RemoteOps-ReadClip` 计划任务时）：
+> 示例（在跳板机已部署 `ClipShell-RaiseRDP` 与 `ClipShell-ReadClip` 计划任务时）：
 >
 > ```powershell
-> remote-ops profile set corp-rdp `
->   --pre-exec 'ssh -i C:\Users\<local-user>\.ssh\id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -p 2222 <jump-user>@127.0.0.1 C:\Users\<jump-user>\.remote-ops\trigger-raise-rdp.exe' `
+> clip-shell profile set corp-rdp `
+>   --pre-exec 'ssh -i C:\Users\<local-user>\.ssh\id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -p 2222 <jump-user>@127.0.0.1 C:\Users\<jump-user>\.clip-shell\trigger-raise-rdp.exe' `
 >   --pre-exec-timeout-ms 8000 `
->   --clipboard-read-cmd 'ssh -i C:\Users\<local-user>\.ssh\id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -p 2222 <jump-user>@127.0.0.1 C:\Users\<jump-user>\.remote-ops\trigger-read-clip.exe'
+>   --clipboard-read-cmd 'ssh -i C:\Users\<local-user>\.ssh\id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -p 2222 <jump-user>@127.0.0.1 C:\Users\<jump-user>\.clip-shell\trigger-read-clip.exe'
 > ```
 
 ### 4. 连通性探测（先把远程终端窗口切到前台且处于提示符状态）
 
 ```powershell
-remote-ops probe
+clip-shell probe
 ```
 
 ### 5. 执行命令
 
 ```powershell
 # 单条命令
-remote-ops exec --cmd "hostname; id; uptime"
+clip-shell exec --cmd "hostname; id; uptime"
 
 # 从文件执行复杂脚本
-remote-ops exec --command-file .\check.sh --timeout 30
+clip-shell exec --command-file .\check.sh --timeout 30
 
 # 高危命令只粘贴不回车，人工目视核对后再按回车
-remote-ops exec --cmd "rm -rf /tmp/old-cache" --no-enter
+clip-shell exec --cmd "rm -rf /tmp/old-cache" --no-enter
 ```
 
 ### 6. 其他常用命令
 
 ```powershell
 # DPI 感知窗口截图（--no-focus 可不抢焦点后台截）
-remote-ops capture --no-focus
+clip-shell capture --no-focus
 
 # 发送硬件扫描码按键（发前严格校验焦点 HWND）
-remote-ops keys "ctrl+c"
-remote-ops keys "ctrl+c,enter"
+clip-shell keys "ctrl+c"
+clip-shell keys "ctrl+c,enter"
 
 # 剪贴板读写与审计历史
-remote-ops clipboard get
-remote-ops history --limit 20
+clip-shell clipboard get
+clip-shell history --limit 20
 ```
 
 ## 安全护栏
 
 - **焦点严格校验**：每次粘贴、按回车、发快捷键前均校验 `GetForegroundWindow() == targetHwnd`，焦点漂移立即中止，防止敲错窗口。
 - **高危命令拦截**：默认拦截 `rm -rf`、`mkfs`、`dd if=`、`shutdown/reboot`、`Remove-Item -Recurse -Force`、`format C:` 等破坏性命令，未传 `--allow-dangerous` 或 `--no-enter` 时在**触碰剪贴板和窗口之前**直接拒绝。
-- **无自匹配标记**：封装命令通过 `printf` / `-f` 动态拼接 `===RO_RES:<id>:` 与 `===RO_END:<id>===`，剪贴板轮询绝不会误匹配刚粘贴出去的命令文本。
-- **完整审计日志**：所有 `exec` 和 `keys` 操作自动追加至 `.remote-ops/history.jsonl`。
+- **无自匹配标记**：封装命令通过 `printf` / `-f` 动态拼接 `===CS_RES:<id>:` 与 `===CS_END:<id>===`，剪贴板轮询绝不会误匹配刚粘贴出去的命令文本。
+- **完整审计日志**：所有 `exec` 和 `keys` 操作自动追加至 `.clip-shell/history.jsonl`。
 
 ## MCP Server 接入配置
 
@@ -109,15 +109,15 @@ remote-ops history --limit 20
 ```json
 {
   "mcpServers": {
-    "remote-ops": {
+    "clip-shell": {
       "command": "node",
-      "args": ["C:\\path\\to\\remote-ops\\bin\\remote-ops-mcp.mjs"]
+      "args": ["C:\\path\\to\\clip-shell\\bin\\clip-shell-mcp.mjs"]
     }
   }
 }
 ```
 
-暴露的工具：`remote_ops_windows`、`remote_ops_probe`、`remote_ops_exec`、`remote_ops_capture`、`remote_ops_keys`、`remote_ops_clipboard`（截图与超时截图会直接返回 `image/png` 内容块供多模态模型直接查看）。
+暴露的工具：`clip_shell_windows`、`clip_shell_probe`、`clip_shell_exec`、`clip_shell_capture`、`clip_shell_keys`、`clip_shell_clipboard`（截图与超时截图会直接返回 `image/png` 内容块供多模态模型直接查看）。
 
 ## 测试
 

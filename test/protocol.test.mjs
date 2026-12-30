@@ -41,8 +41,8 @@ test('buildWrappedCommand never contains literal startMarker (no clipboard self-
       shell,
     });
     assert.equal(res.runId, 'deadbeef');
-    assert.equal(res.startMarker, '===RO_RES:deadbeef:');
-    assert.equal(res.endMarker, '===RO_END:deadbeef===');
+    assert.equal(res.startMarker, '===CS_RES:deadbeef:');
+    assert.equal(res.endMarker, '===CS_END:deadbeef===');
     assert.equal(res.wrapped.includes('\n'), false, `${shell} command must be single-line`);
     assert.equal(res.wrapped.includes(res.startMarker), false, `${shell} must not embed literal startMarker`);
     assert.equal(res.wrapped.includes(res.endMarker), false, `${shell} must not embed literal endMarker`);
@@ -53,8 +53,8 @@ test('buildWrappedCommand normalizes CRLF, uses subshell isolation, and preserve
   const script = "\uFEFFset -euo pipefail\r\ncat <<'EOF'\r\nhello 'world' \"中文\" $VAR `tick` \\\r\nEOF\r\nexit 42\r\n";
   for (const shell of ['linux-osc52', 'linux-copy']) {
     const res = buildWrappedCommand({ command: script, runId: 'cafebabe', shell });
-    assert.ok(res.wrapped.includes('( . "$__ro_s" )'), `${shell} should execute script in subshell`);
-    const m = res.wrapped.match(/printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d >"\$__ro_s"/);
+    assert.ok(res.wrapped.includes('( . "$__cs_s" )'), `${shell} should execute script in subshell`);
+    const m = res.wrapped.match(/printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d >"\$__cs_s"/);
     assert.ok(m, `${shell} should decode base64 payload into temp script`);
     const decoded = Buffer.from(m[1], 'base64').toString('utf8');
     assert.equal(decoded.includes('\r'), false, `${shell} must normalize CRLF to LF`);
@@ -65,22 +65,22 @@ test('buildWrappedCommand normalizes CRLF, uses subshell isolation, and preserve
 });
 
 test('parseResultPayload handles normal, multiline, UTF-8, empty, non-zero, and unrelated text', () => {
-  const ok = parseResultPayload('===RO_RES:a1b2c3d4:0===\nline1\n你好世界\n===RO_END:a1b2c3d4===', 'a1b2c3d4');
+  const ok = parseResultPayload('===CS_RES:a1b2c3d4:0===\nline1\n你好世界\n===CS_END:a1b2c3d4===', 'a1b2c3d4');
   assert.deepEqual(ok, { matched: true, exitCode: 0, output: 'line1\n你好世界' });
 
-  const crlf = parseResultPayload('noise\r\n===RO_RES:a1b2c3d4:127===\r\ncmd not found\r\n===RO_END:a1b2c3d4===\r\ntail', 'a1b2c3d4');
+  const crlf = parseResultPayload('noise\r\n===CS_RES:a1b2c3d4:127===\r\ncmd not found\r\n===CS_END:a1b2c3d4===\r\ntail', 'a1b2c3d4');
   assert.deepEqual(crlf, { matched: true, exitCode: 127, output: 'cmd not found' });
 
-  const empty = parseResultPayload('===RO_RES:a1b2c3d4:0===\n\n===RO_END:a1b2c3d4===', 'a1b2c3d4');
+  const empty = parseResultPayload('===CS_RES:a1b2c3d4:0===\n\n===CS_END:a1b2c3d4===', 'a1b2c3d4');
   assert.deepEqual(empty, { matched: true, exitCode: 0, output: '' });
 
-  const emptyCompact = parseResultPayload('===RO_RES:a1b2c3d4:0===\n===RO_END:a1b2c3d4===', 'a1b2c3d4');
+  const emptyCompact = parseResultPayload('===CS_RES:a1b2c3d4:0===\n===CS_END:a1b2c3d4===', 'a1b2c3d4');
   assert.deepEqual(emptyCompact, { matched: true, exitCode: 0, output: '' });
 
-  const neg = parseResultPayload('===RO_RES:a1b2c3d4:-1===\nerr\n===RO_END:a1b2c3d4===', 'a1b2c3d4');
+  const neg = parseResultPayload('===CS_RES:a1b2c3d4:-1===\nerr\n===CS_END:a1b2c3d4===', 'a1b2c3d4');
   assert.deepEqual(neg, { matched: true, exitCode: -1, output: 'err' });
 
-  const missWrongId = parseResultPayload('===RO_RES:00000000:0===\nhi\n===RO_END:00000000===', 'a1b2c3d4');
+  const missWrongId = parseResultPayload('===CS_RES:00000000:0===\nhi\n===CS_END:00000000===', 'a1b2c3d4');
   assert.equal(missWrongId.matched, false);
 
   const missPlain = parseResultPayload('just random clipboard text', 'a1b2c3d4');
@@ -101,10 +101,10 @@ test('checkDangerousCommand flags destructive patterns and allows safe reads', (
   assert.equal(checkDangerousCommand('chmod -R 777 /').dangerous, true);
 });
 
-test('config profiles and history round-trip with REMOTE_OPS_HOME', () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-ops-test-'));
-  const prev = process.env.REMOTE_OPS_HOME;
-  process.env.REMOTE_OPS_HOME = tmpDir;
+test('config profiles and history round-trip with CLIP_SHELL_HOME', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-shell-test-'));
+  const prev = process.env.CLIP_SHELL_HOME;
+  process.env.CLIP_SHELL_HOME = tmpDir;
   try {
     assert.deepEqual(loadConfig(), { defaultProfile: null, profiles: {} });
 
@@ -129,8 +129,8 @@ test('config profiles and history round-trip with REMOTE_OPS_HOME', () => {
     assert.equal(entries[0].command, 'hostname');
     assert.equal(entries[1].exitCode, 1);
   } finally {
-    if (prev === undefined) delete process.env.REMOTE_OPS_HOME;
-    else process.env.REMOTE_OPS_HOME = prev;
+    if (prev === undefined) delete process.env.CLIP_SHELL_HOME;
+    else process.env.CLIP_SHELL_HOME = prev;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

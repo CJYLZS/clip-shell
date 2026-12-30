@@ -295,8 +295,8 @@ export async function execCommand(opts = {}) {
 export async function probe(opts = {}) {
   const shell = normalizeShell(opts.shell ?? (opts.profile ? getProfile(opts.profile)?.shell : getProfile(null)?.shell) ?? 'linux-osc52');
   const command = shell === 'powershell'
-    ? 'Write-Output "RO_PROBE_OK host=$env:COMPUTERNAME user=$env:USERNAME ps=$($PSVersionTable.PSVersion)"'
-    : 'echo "RO_PROBE_OK host=$(hostname) user=$(id -un) shell=${SHELL:-sh} tmux=${TMUX:+yes}"';
+    ? 'Write-Output "CS_PROBE_OK host=$env:COMPUTERNAME user=$env:USERNAME ps=$($PSVersionTable.PSVersion)"'
+    : 'echo "CS_PROBE_OK host=$(hostname) user=$(id -un) shell=${SHELL:-sh} tmux=${TMUX:+yes}"';
   return execCommand({
     ...opts,
     shell,

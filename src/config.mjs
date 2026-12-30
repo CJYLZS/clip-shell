@@ -6,10 +6,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 export function getDataDir() {
+  if (process.env.CLIP_SHELL_HOME && process.env.CLIP_SHELL_HOME.trim()) {
+    return path.resolve(process.env.CLIP_SHELL_HOME.trim());
+  }
   if (process.env.REMOTE_OPS_HOME && process.env.REMOTE_OPS_HOME.trim()) {
     return path.resolve(process.env.REMOTE_OPS_HOME.trim());
   }
-  return path.join(REPO_ROOT, '.remote-ops');
+  return path.join(REPO_ROOT, '.clip-shell');
 }
 
 function getConfigPath() {

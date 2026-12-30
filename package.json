@@ -1,12 +1,12 @@
 {
-  "name": "remote-ops",
+  "name": "clip-shell",
   "version": "0.1.0",
   "description": "Zero-dependency Windows CLI, Agent Skill, and MCP Server for executing commands in nested RDP/RustDesk terminals via bidirectional clipboard and DPI-aware window capture.",
   "type": "module",
   "private": true,
   "bin": {
-    "remote-ops": "./bin/remote-ops.mjs",
-    "remote-ops-mcp": "./bin/remote-ops-mcp.mjs"
+    "clip-shell": "./bin/clip-shell.mjs",
+    "clip-shell-mcp": "./bin/clip-shell-mcp.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"

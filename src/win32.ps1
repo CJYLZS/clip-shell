@@ -22,7 +22,7 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-public class RemoteOpsWin32 {
+public class ClipShellWin32 {
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")]
@@ -586,7 +586,7 @@ public class RemoteOpsWin32 {
 '@
 
 Add-Type -TypeDefinition $source -ReferencedAssemblies @('System.Windows.Forms', 'System.Drawing')
-[RemoteOpsWin32]::EnableDpiAwareness()
+[ClipShellWin32]::EnableDpiAwareness()
 
 function Resolve-Vk([string]$name) {
     $n = $name.Trim().ToLowerInvariant()
@@ -636,15 +636,15 @@ function Invoke-KeySpec([IntPtr]$hWnd, [string]$spec) {
     $trimmed = $spec.Trim()
     if ([string]::IsNullOrEmpty($trimmed)) { return }
     if ($trimmed.StartsWith('text:')) {
-        [RemoteOpsWin32]::SendUnicodeText($trimmed.Substring(5))
+        [ClipShellWin32]::SendUnicodeText($trimmed.Substring(5))
         return
     }
     $lower = $trimmed.ToLowerInvariant()
     if ($lower -eq 'left-click' -or $lower -eq 'right-click') {
-        $r = [RemoteOpsWin32]::GetBounds($hWnd)
+        $r = [ClipShellWin32]::GetBounds($hWnd)
         $cx = [int](($r.Left + $r.Right) / 2)
         $cy = [int](($r.Top + $r.Bottom) / 2)
-        [RemoteOpsWin32]::ClickAt($cx, $cy, ($lower -eq 'right-click'))
+        [ClipShellWin32]::ClickAt($cx, $cy, ($lower -eq 'right-click'))
         return
     }
     $parts = $trimmed.Split('+')
@@ -660,12 +660,12 @@ function Invoke-KeySpec([IntPtr]$hWnd, [string]$spec) {
         }
     }
     $keyVk = Resolve-Vk $parts[$parts.Length - 1]
-    [RemoteOpsWin32]::SendChord($mods.ToArray(), $keyVk, 25)
+    [ClipShellWin32]::SendChord($mods.ToArray(), $keyVk, 25)
 }
 
 function Invoke-FocusClick([IntPtr]$hWnd, $clickRatio, [bool]$rightButton = $false) {
     if ($null -eq $clickRatio) { return }
-    $r = [RemoteOpsWin32]::GetBounds($hWnd)
+    $r = [ClipShellWin32]::GetBounds($hWnd)
     $w = $r.Right - $r.Left
     $h = $r.Bottom - $r.Top
     if ($w -le 0 -or $h -le 0) { return }
@@ -677,7 +677,7 @@ function Invoke-FocusClick([IntPtr]$hWnd, $clickRatio, [bool]$rightButton = $fal
     if ($ry -gt 1) { $ry = 0.95 }
     $x = [int]($r.Left + $w * $rx)
     $y = [int]($r.Top + $h * $ry)
-    [RemoteOpsWin32]::ClickAt($x, $y, $rightButton)
+    [ClipShellWin32]::ClickAt($x, $y, $rightButton)
 }
 
 function Invoke-PasteMode([IntPtr]$hWnd, [string]$pasteMode, $focusClick) {
@@ -704,42 +704,42 @@ try {
 
     switch ($action) {
         'list-windows' {
-            $wins = [RemoteOpsWin32]::ListWindows()
+            $wins = [ClipShellWin32]::ListWindows()
             Write-Result @{ ok = $true; windows = $wins }
         }
         'clipboard-get' {
-            $txt = [RemoteOpsWin32]::GetClipboardTextRetry()
+            $txt = [ClipShellWin32]::GetClipboardTextRetry()
             Write-Result @{ ok = $true; text = $txt }
         }
         'clipboard-set' {
-            [RemoteOpsWin32]::SetClipboardTextRetry([string]$req.text)
+            [ClipShellWin32]::SetClipboardTextRetry([string]$req.text)
             Write-Result @{ ok = $true }
         }
         'capture' {
             $hWnd = [IntPtr][long]$req.hwnd
-            if (-not [RemoteOpsWin32]::IsWindow($hWnd)) {
+            if (-not [ClipShellWin32]::IsWindow($hWnd)) {
                 Write-Result @{ ok = $false; code = 'WINDOW_NOT_FOUND'; error = "Window handle no longer exists: $($req.hwnd)" }
                 exit 0
             }
             $noFocus = [bool]$req.noFocus
             if (-not $noFocus) {
-                $focused = [RemoteOpsWin32]::FocusWindow($hWnd, $true)
+                $focused = [ClipShellWin32]::FocusWindow($hWnd, $true)
                 if (-not $focused) {
                     Write-Result @{ ok = $false; code = 'FOCUS_FAILED'; error = "Failed to focus target window $($req.hwnd)" }
                     exit 0
                 }
                 Start-Sleep -Milliseconds 120
             }
-            [RemoteOpsWin32]::CaptureWindow($hWnd, [string]$req.outPath, $noFocus)
+            [ClipShellWin32]::CaptureWindow($hWnd, [string]$req.outPath, $noFocus)
             Write-Result @{ ok = $true; outPath = [string]$req.outPath }
         }
         'send-keys' {
             $hWnd = [IntPtr][long]$req.hwnd
-            if (-not [RemoteOpsWin32]::IsWindow($hWnd)) {
+            if (-not [ClipShellWin32]::IsWindow($hWnd)) {
                 Write-Result @{ ok = $false; code = 'WINDOW_NOT_FOUND'; error = "Window handle no longer exists: $($req.hwnd)" }
                 exit 0
             }
-            $focused = [RemoteOpsWin32]::FocusWindow($hWnd, $true)
+            $focused = [ClipShellWin32]::FocusWindow($hWnd, $true)
             if (-not $focused) {
                 Write-Result @{ ok = $false; code = 'FOCUS_FAILED'; error = "Failed to focus target window $($req.hwnd)" }
                 exit 0
@@ -750,7 +750,7 @@ try {
             $delayMs = if ($null -ne $req.delayMs) { [int]$req.delayMs } else { 80 }
             $keys = @($req.keys)
             foreach ($k in $keys) {
-                if ([RemoteOpsWin32]::GetForegroundWindow() -ne $hWnd) {
+                if ([ClipShellWin32]::GetForegroundWindow() -ne $hWnd) {
                     Write-Result @{ ok = $false; code = 'FOCUS_LOST'; error = 'Target window lost focus while sending keys' }
                     exit 0
                 }
@@ -761,7 +761,7 @@ try {
         }
         'exec-bridge' {
             $hWnd = [IntPtr][long]$req.hwnd
-            if (-not [RemoteOpsWin32]::IsWindow($hWnd)) {
+            if (-not [ClipShellWin32]::IsWindow($hWnd)) {
                 Write-Result @{ ok = $false; code = 'WINDOW_NOT_FOUND'; error = "Window handle no longer exists: $($req.hwnd)" }
                 exit 0
             }
@@ -771,7 +771,7 @@ try {
             $hadClipError = $false
             if ($restoreClipboard) {
                 try {
-                    $origClip = [RemoteOpsWin32]::GetClipboardTextRetry()
+                    $origClip = [ClipShellWin32]::GetClipboardTextRetry()
                 } catch {
                     $hadClipError = $true
                 }
@@ -779,7 +779,7 @@ try {
 
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             try {
-                $focused = [RemoteOpsWin32]::FocusWindow($hWnd, $true)
+                $focused = [ClipShellWin32]::FocusWindow($hWnd, $true)
                 if (-not $focused) {
                     Write-Result @{ ok = $false; code = 'FOCUS_FAILED'; error = "Failed to focus target window $($req.hwnd)" }
                     exit 0
@@ -792,18 +792,18 @@ try {
                     Start-Sleep -Milliseconds 200
                 }
 
-                if ([RemoteOpsWin32]::GetForegroundWindow() -ne $hWnd) {
+                if ([ClipShellWin32]::GetForegroundWindow() -ne $hWnd) {
                     Write-Result @{ ok = $false; code = 'FOCUS_LOST'; error = 'Target window lost focus before clipboard sync' }
                     exit 0
                 }
 
                 # Put wrapped payload into clipboard and let RustDesk/RDP sync it
-                [RemoteOpsWin32]::SetClipboardTextRetry([string]$req.payloadText)
+                [ClipShellWin32]::SetClipboardTextRetry([string]$req.payloadText)
                 $pasteDelayMs = if ($null -ne $req.pasteDelayMs) { [int]$req.pasteDelayMs } else { 450 }
                 if ($pasteDelayMs -gt 0) { Start-Sleep -Milliseconds $pasteDelayMs }
 
                 # Verify focus before pasting
-                if ([RemoteOpsWin32]::GetForegroundWindow() -ne $hWnd) {
+                if ([ClipShellWin32]::GetForegroundWindow() -ne $hWnd) {
                     Write-Result @{ ok = $false; code = 'FOCUS_LOST'; error = 'Target window lost focus before paste' }
                     exit 0
                 }
@@ -813,7 +813,7 @@ try {
                 $pressEnter = if ($null -ne $req.pressEnter) { [bool]$req.pressEnter } else { $true }
                 if ($pressEnter) {
                     Start-Sleep -Milliseconds 120
-                    if ([RemoteOpsWin32]::GetForegroundWindow() -ne $hWnd) {
+                    if ([ClipShellWin32]::GetForegroundWindow() -ne $hWnd) {
                         Write-Result @{ ok = $false; code = 'FOCUS_LOST'; error = 'Target window lost focus before pressing Enter' }
                         exit 0
                     }
@@ -852,7 +852,7 @@ try {
 
                     if ($copyKeys.Count -gt 0 -and ($sw.ElapsedMilliseconds - $lastCopyAt) -ge $copyIntervalMs) {
                         $lastCopyAt = $sw.ElapsedMilliseconds
-                        if ([RemoteOpsWin32]::GetForegroundWindow() -eq $hWnd) {
+                        if ([ClipShellWin32]::GetForegroundWindow() -eq $hWnd) {
                             foreach ($ck in $copyKeys) {
                                 Invoke-KeySpec $hWnd ([string]$ck)
                                 Start-Sleep -Milliseconds 100
@@ -862,7 +862,7 @@ try {
                     }
 
                     try {
-                        $clip = [RemoteOpsWin32]::GetClipboardTextRetry()
+                        $clip = [ClipShellWin32]::GetClipboardTextRetry()
                         $lastClip = $clip
                         if (-not [string]::IsNullOrEmpty($clip) -and $clip.Contains($startMarker) -and $clip.Contains($endMarker)) {
                             $sw.Stop()
@@ -881,7 +881,7 @@ try {
                     if (-not [string]::IsNullOrWhiteSpace($clipboardReadCmd) -and $sw.ElapsedMilliseconds -ge $remoteReadInitialDelayMs -and ($lastRemoteReadAt -eq 0 -or ($sw.ElapsedMilliseconds - $lastRemoteReadAt) -ge $remoteReadIntervalMs)) {
                         $lastRemoteReadAt = $sw.ElapsedMilliseconds
                         $remMs = [Math]::Max(500, [Math]::Min(4000, $timeoutMs - [int]$sw.ElapsedMilliseconds))
-                        $rClip = [RemoteOpsWin32]::RunCommandCaptureUtf8($clipboardReadCmd, $remMs)
+                        $rClip = [ClipShellWin32]::RunCommandCaptureUtf8($clipboardReadCmd, $remMs)
                         if (-not [string]::IsNullOrEmpty($rClip)) {
                             $lastClip = $rClip
                             if ($rClip.Contains($startMarker) -and $rClip.Contains($endMarker)) {
@@ -902,10 +902,10 @@ try {
                 $screenshotPath = $null
                 if ($req.timeoutCapturePath) {
                     try {
-                        if ([RemoteOpsWin32]::GetForegroundWindow() -eq $hWnd) {
-                            [RemoteOpsWin32]::CaptureWindow($hWnd, [string]$req.timeoutCapturePath, $false)
+                        if ([ClipShellWin32]::GetForegroundWindow() -eq $hWnd) {
+                            [ClipShellWin32]::CaptureWindow($hWnd, [string]$req.timeoutCapturePath, $false)
                         } else {
-                            [RemoteOpsWin32]::CaptureWindow($hWnd, [string]$req.timeoutCapturePath, $true)
+                            [ClipShellWin32]::CaptureWindow($hWnd, [string]$req.timeoutCapturePath, $true)
                         }
                         $screenshotPath = [string]$req.timeoutCapturePath
                     } catch {
@@ -926,7 +926,7 @@ try {
             } finally {
                 if ($restoreClipboard -and -not $hadClipError) {
                     try {
-                        [RemoteOpsWin32]::SetClipboardTextRetry($origClip)
+                        [ClipShellWin32]::SetClipboardTextRetry($origClip)
                     } catch { }
                 }
             }

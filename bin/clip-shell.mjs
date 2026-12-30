@@ -86,39 +86,39 @@ function out(data, flags, renderText) {
 }
 
 function printHelp() {
-  console.log(`remote-ops — nested RDP/RustDesk terminal bridge (bidirectional clipboard + DPI capture)
+  console.log(`clip-shell — nested RDP/RustDesk terminal bridge (bidirectional clipboard + DPI capture)
 
 Usage:
-  remote-ops windows [--filter <pattern>] [--json]
-  remote-ops profile set <name> --window <pattern> [--hwnd <n>] [--paste shift-insert|ctrl-v|ctrl-shift-v|right-click]
+  clip-shell windows [--filter <pattern>] [--json]
+  clip-shell profile set <name> --window <pattern> [--hwnd <n>] [--paste shift-insert|ctrl-v|ctrl-shift-v|right-click]
                         [--shell linux-osc52|linux-copy|powershell] [--paste-delay-ms 450]
                         [--focus-click 0.5,0.5] [--copy-keys ctrl+shift+a,ctrl+shift+c]
                         [--pre-exec <cmd>] [--pre-exec-timeout-ms 8000] [--clear-pre-exec]
                         [--clipboard-read-cmd <cmd>] [--clear-clipboard-read-cmd] [--default]
-  remote-ops profile list | show [name] | use <name> | delete <name>
-  remote-ops probe [--profile <name> | --window <pattern> | --hwnd <n>] [--shell ...] [--paste ...]
+  clip-shell profile list | show [name] | use <name> | delete <name>
+  clip-shell probe [--profile <name> | --window <pattern> | --hwnd <n>] [--shell ...] [--paste ...]
                    [--pre-exec <cmd>] [--pre-exec-timeout-ms 8000] [--no-pre-exec]
                    [--clipboard-read-cmd <cmd>] [--no-clipboard-read-cmd] [--timeout 10] [--json]
-  remote-ops exec  [--profile <name> | --window <pattern> | --hwnd <n>] [--cmd <str> | --command-file <path> | stdin]
+  clip-shell exec  [--profile <name> | --window <pattern> | --hwnd <n>] [--cmd <str> | --command-file <path> | stdin]
                    [--shell ...] [--paste ...] [--pre-exec <cmd>] [--pre-exec-timeout-ms 8000] [--no-pre-exec]
                    [--clipboard-read-cmd <cmd>] [--no-clipboard-read-cmd]
                    [--timeout 20] [--max-bytes 48000]
                    [--no-enter] [--allow-dangerous] [--no-restore-clipboard] [--no-capture-on-timeout] [--json]
-  remote-ops capture [--profile <name> | --window <pattern> | --hwnd <n>] [--out <path>] [--no-focus] [--json]
-  remote-ops keys [--profile <name> | --window <pattern> | --hwnd <n>] <key-spec> [--focus-click x,y] [--json]
-  remote-ops clipboard get | set [--file <path> | <text> | stdin]
-  remote-ops history [--limit 20] [--json]
-  remote-ops install-shim [--bin-dir <dir>]
-  remote-ops uninstall-shim [--bin-dir <dir>]`);
+  clip-shell capture [--profile <name> | --window <pattern> | --hwnd <n>] [--out <path>] [--no-focus] [--json]
+  clip-shell keys [--profile <name> | --window <pattern> | --hwnd <n>] <key-spec> [--focus-click x,y] [--json]
+  clip-shell clipboard get | set [--file <path> | <text> | stdin]
+  clip-shell history [--limit 20] [--json]
+  clip-shell install-shim [--bin-dir <dir>]
+  clip-shell uninstall-shim [--bin-dir <dir>]`);
 }
 
 function installShim(binDir) {
   const dir = binDir ? path.resolve(binDir) : path.join(os.homedir(), '.local', 'bin');
   fs.mkdirSync(dir, { recursive: true });
-  const cliScript = path.join(REPO_ROOT, 'bin', 'remote-ops.mjs');
-  const mcpScript = path.join(REPO_ROOT, 'bin', 'remote-ops-mcp.mjs');
-  const cliCmd = path.join(dir, 'remote-ops.cmd');
-  const mcpCmd = path.join(dir, 'remote-ops-mcp.cmd');
+  const cliScript = path.join(REPO_ROOT, 'bin', 'clip-shell.mjs');
+  const mcpScript = path.join(REPO_ROOT, 'bin', 'clip-shell-mcp.mjs');
+  const cliCmd = path.join(dir, 'clip-shell.cmd');
+  const mcpCmd = path.join(dir, 'clip-shell-mcp.cmd');
   fs.writeFileSync(cliCmd, `@echo off\r\nnode "${cliScript}" %*\r\n`, 'ascii');
   fs.writeFileSync(mcpCmd, `@echo off\r\nnode "${mcpScript}" %*\r\n`, 'ascii');
   return { binDir: dir, cliCmd, mcpCmd };
@@ -127,7 +127,7 @@ function installShim(binDir) {
 function uninstallShim(binDir) {
   const dir = binDir ? path.resolve(binDir) : path.join(os.homedir(), '.local', 'bin');
   const removed = [];
-  for (const name of ['remote-ops.cmd', 'remote-ops-mcp.cmd']) {
+  for (const name of ['clip-shell.cmd', 'clip-shell-mcp.cmd']) {
     const p = path.join(dir, name);
     if (fs.existsSync(p)) {
       fs.unlinkSync(p);
@@ -362,7 +362,7 @@ async function main() {
     }
 
     default:
-      throw new Error(`Unknown command: ${cmd}. Run "remote-ops --help" for usage.`);
+      throw new Error(`Unknown command: ${cmd}. Run "clip-shell --help" for usage.`);
   }
 }
 

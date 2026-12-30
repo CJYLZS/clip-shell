@@ -6,9 +6,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MCP_BIN = path.resolve(__dirname, '..', 'bin', 'remote-ops-mcp.mjs');
+const MCP_BIN = path.resolve(__dirname, '..', 'bin', 'clip-shell-mcp.mjs');
 
-test('MCP stdio server handles initialize, tools/list, and remote_ops_windows', async () => {
+test('MCP stdio server handles initialize, tools/list, and clip_shell_windows', async () => {
   const child = spawn(process.execPath, [MCP_BIN], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -47,26 +47,26 @@ test('MCP stdio server handles initialize, tools/list, and remote_ops_windows', 
       params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0.0.1' } },
     });
     assert.equal(init.result.protocolVersion, '2024-11-05');
-    assert.equal(init.result.serverInfo.name, 'remote-ops');
+    assert.equal(init.result.serverInfo.name, 'clip-shell');
 
     await send({ jsonrpc: '2.0', method: 'notifications/initialized' });
 
     const list = await send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const names = list.result.tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
-      'remote_ops_capture',
-      'remote_ops_clipboard',
-      'remote_ops_exec',
-      'remote_ops_keys',
-      'remote_ops_probe',
-      'remote_ops_windows',
+      'clip_shell_capture',
+      'clip_shell_clipboard',
+      'clip_shell_exec',
+      'clip_shell_keys',
+      'clip_shell_probe',
+      'clip_shell_windows',
     ]);
 
     const call = await send({
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
-      params: { name: 'remote_ops_windows', arguments: {} },
+      params: { name: 'clip_shell_windows', arguments: {} },
     });
     assert.equal(call.result.isError, undefined);
     const parsed = JSON.parse(call.result.content[0].text);

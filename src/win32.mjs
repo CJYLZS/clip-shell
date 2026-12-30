@@ -10,8 +10,8 @@ const PS_SCRIPT = path.join(__dirname, 'win32.ps1');
 
 function invokeWin32(request, { timeoutMs = 60000 } = {}) {
   const id = crypto.randomBytes(6).toString('hex');
-  const reqFile = path.join(os.tmpdir(), `ro-req-${id}.json`);
-  const resFile = path.join(os.tmpdir(), `ro-res-${id}.json`);
+  const reqFile = path.join(os.tmpdir(), `cs-req-${id}.json`);
+  const resFile = path.join(os.tmpdir(), `cs-res-${id}.json`);
   fs.writeFileSync(reqFile, JSON.stringify(request), 'utf8');
 
   return new Promise((resolve, reject) => {

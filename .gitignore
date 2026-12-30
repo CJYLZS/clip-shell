@@ -1,3 +1,4 @@
+.clip-shell/
 .remote-ops/
 node_modules/
 *.log
